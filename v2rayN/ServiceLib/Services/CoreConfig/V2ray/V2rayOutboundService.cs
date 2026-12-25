@@ -119,6 +119,12 @@ public partial class CoreConfigV2rayService
                         }
                         break;
                     }
+                case EConfigType.Tsubasa:
+                    {
+                        outboundSettings.address = Global.Loopback;
+                        outboundSettings.port = YamabikoManager.Instance.GetLocalPort(_node.IndexId);
+                        break;
+                    }
                 case EConfigType.HTTP:
                     {
                         outboundSettings.address = _node.Address;
@@ -212,6 +218,12 @@ public partial class CoreConfigV2rayService
             if (_node.ConfigType == EConfigType.Hysteria2)
             {
                 outbound.protocol = "hysteria";
+            }
+            else if (_node.ConfigType == EConfigType.Tsubasa)
+            {
+                outbound.protocol = "socks";
+                outbound.streamSettings = null;
+                return;
             }
             FillBoundStreamSettings(outbound);
         }

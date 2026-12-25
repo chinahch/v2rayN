@@ -73,6 +73,7 @@ public static class ConfigDbHandler
             EConfigType.Anytls => await AddAnytlsServer(item),
             EConfigType.Naive => await AddNaiveServer(item),
             EConfigType.MASQUE => await AddMasqueServer(item),
+            EConfigType.Tsubasa => await AddTsubasaServer(item),
             _ => -1,
         };
         return ret;
@@ -777,6 +778,51 @@ public static class ConfigDbHandler
         {
             profileItem.StreamSecurity = Global.StreamSecurity;
         }
+        await AddServerCommon(profileItem, toFile);
+        return 0;
+    }
+
+    public static async Task<int> AddTsubasaServer(ProfileItem profileItem, bool toFile = true)
+    {
+        profileItem.ConfigType = EConfigType.Tsubasa;
+        profileItem.Address = profileItem.Address.TrimEx().Trim('[', ']');
+        profileItem.Password = profileItem.Password.TrimEx();
+        if (profileItem.Address.IsNullOrEmpty() || profileItem.Password.IsNullOrEmpty() || profileItem.Port is < 1 or > 65535)
+        {
+            return -1;
+        }
+
+        var extra = profileItem.GetProtocolExtra();
+        var transport = (extra.TsubasaTransport ?? profileItem.Network ?? "udp").Trim().ToLowerInvariant();
+        if (!Global.TsubasaTransports.Contains(transport))
+        {
+            transport = "udp";
+        }
+        var look = (extra.TsubasaLook ?? profileItem.StreamSecurity ?? "quic").Trim().ToLowerInvariant();
+        if (look is not ("quic" or "tls" or ""))
+        {
+            look = "quic";
+        }
+        var sni = (extra.TsubasaLookName ?? profileItem.Sni ?? string.Empty).Trim();
+        if (look is "quic" or "tls" && sni.IsNullOrEmpty())
+        {
+            sni = "www.bing.com";
+        }
+
+        profileItem.Network = transport;
+        profileItem.StreamSecurity = look;
+        profileItem.Sni = sni;
+        profileItem.SetProtocolExtra(extra with
+        {
+            TsubasaTransport = transport,
+            TsubasaLook = look,
+            TsubasaLookName = sni.NullIfEmpty(),
+            TsubasaFec = extra.TsubasaFec ?? true,
+            TsubasaObfs = look is not ("quic" or "tls") && (extra.TsubasaObfs ?? false),
+            TsubasaPaths = extra.TsubasaPaths is >= 1 ? Math.Clamp(extra.TsubasaPaths.Value, 1, 16) : 4,
+            TsubasaStreamsTcp = extra.TsubasaStreamsTcp ?? true,
+        });
+
         await AddServerCommon(profileItem, toFile);
         return 0;
     }
@@ -1507,6 +1553,7 @@ public static class ConfigDbHandler
                 EConfigType.Anytls => await AddAnytlsServer(profileItem, false),
                 EConfigType.Naive => await AddNaiveServer(profileItem, false),
                 EConfigType.MASQUE => await AddMasqueServer(profileItem, false),
+                EConfigType.Tsubasa => await AddTsubasaServer(profileItem, false),
                 _ => -1,
             };
 
@@ -1861,6 +1908,7 @@ public static class ConfigDbHandler
                     EConfigType.Anytls => await AddAnytlsServer(profileItem, false),
                     EConfigType.Naive => await AddNaiveServer(profileItem, false),
                     EConfigType.MASQUE => await AddMasqueServer(profileItem, false),
+                    EConfigType.Tsubasa => await AddTsubasaServer(profileItem, false),
                     EConfigType.PolicyGroup or EConfigType.ProxyChain => await AddServerCommon(profileItem, false),
                     EConfigType.Outbound => await AddCustomOutboundServer(profileItem, true, false),
                     _ => -1,

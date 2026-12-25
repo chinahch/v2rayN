@@ -248,7 +248,8 @@ public class Global
         { EConfigType.TUIC, "tuic://" },
         { EConfigType.WireGuard, "wireguard://" },
         { EConfigType.Anytls, "anytls://" },
-        { EConfigType.Naive, "naive://" }
+        { EConfigType.Naive, "naive://" },
+        { EConfigType.Tsubasa, "tsubasa://" }
     };
 
     public static readonly Dictionary<EConfigType, string> ProtocolTypes = new()
@@ -265,6 +266,7 @@ public class Global
         { EConfigType.Anytls, "anytls" },
         { EConfigType.Naive, "naive" },
         { EConfigType.MASQUE, "masque" },
+        { EConfigType.Tsubasa, "tsubasa" },
     };
 
     public static readonly List<string> VmessSecurities =
@@ -376,6 +378,7 @@ public class Global
         EConfigType.Hysteria2,
         EConfigType.WireGuard,
         EConfigType.MASQUE,
+        EConfigType.Tsubasa,
         EConfigType.SOCKS,
         EConfigType.HTTP,
     ];
@@ -392,8 +395,25 @@ public class Global
         EConfigType.Naive,
         EConfigType.WireGuard,
         EConfigType.MASQUE,
+        EConfigType.Tsubasa,
         EConfigType.SOCKS,
         EConfigType.HTTP,
+    ];
+
+    public static readonly List<string> TsubasaTransports =
+    [
+        "udp",
+        "tcp",
+        "faketcp",
+        "faketcp-auto",
+        "auto",
+    ];
+
+    public static readonly List<string> TsubasaLooks =
+    [
+        "quic",
+        "tls",
+        "",
     ];
 
     public static readonly HashSet<EConfigType> SingboxOnlyConfigType = SingboxSupportConfigType.Except(XraySupportConfigType).ToHashSet();

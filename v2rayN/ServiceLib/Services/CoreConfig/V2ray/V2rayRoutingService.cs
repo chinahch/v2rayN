@@ -6,6 +6,29 @@ public partial class CoreConfigV2rayService
     {
         try
         {
+            if (_node.ConfigType == EConfigType.Tsubasa && _node.Address.IsNotEmpty())
+            {
+                var rawAddr = _node.Address.Trim().Trim('[', ']');
+                if (System.Net.IPAddress.TryParse(rawAddr, out var ipAddr))
+                {
+                    var cidr = ipAddr.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+                        ? $"{ipAddr}/128"
+                        : $"{ipAddr}/32";
+                    _coreConfig.routing.rules.Add(new()
+                    {
+                        ip = [cidr],
+                        outboundTag = Global.DirectTag,
+                    });
+                }
+                else if (Utils.IsDomain(rawAddr))
+                {
+                    _coreConfig.routing.rules.Add(new()
+                    {
+                        domain = [$"full:{rawAddr}"],
+                        outboundTag = Global.DirectTag,
+                    });
+                }
+            }
             if (context.IsTunEnabled)
             {
                 var tunRules = JsonUtils.Deserialize<List<RulesItem4Ray>>(EmbedUtils.GetEmbedText(Global.V2raySampleTunRules));
@@ -243,6 +266,11 @@ public partial class CoreConfigV2rayService
             }
         }
         //directExeSet.Add("xray/");
+        var ymbkExe = YamabikoManager.GetExecutablePath();
+        if (File.Exists(ymbkExe))
+        {
+            directExeSet.Add(ymbkExe);
+        }
         directExeSet.Add("self/");
 
         return directExeSet.ToList();

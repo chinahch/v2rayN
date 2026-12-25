@@ -71,6 +71,21 @@ public class CoreManager
         }
 
         var node = mainContext.Node;
+        if (node.ConfigType == EConfigType.Tsubasa)
+        {
+            await UpdateFunc(false, $"[yamabiko] preparing local core for {node.Remarks}...");
+            var ymbkResult = await YamabikoManager.Instance.EnsureStartedAsync(node, _updateFunc);
+            if (!ymbkResult.Success)
+            {
+                await UpdateFunc(true, ymbkResult.Message);
+                return;
+            }
+        }
+        else
+        {
+            await YamabikoManager.Instance.StopAsync();
+        }
+
         var fileName = Utils.GetBinConfigPath(Global.CoreConfigFileName);
         var result = await CoreConfigHandler.GenerateClientConfig(mainContext, fileName);
         if (result.Success != true)
@@ -177,6 +192,8 @@ public class CoreManager
                 _processPreService.Dispose();
                 _processPreService = null;
             }
+
+            await YamabikoManager.Instance.StopAsync();
         }
         catch (Exception ex)
         {

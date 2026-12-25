@@ -32,6 +32,29 @@ public partial class CoreConfigSingboxService
                 strategy = dialDnsStrategy
             };
 
+            if (_node.ConfigType == EConfigType.Tsubasa && _node.Address.IsNotEmpty())
+            {
+                var rawAddr = _node.Address.Trim().Trim('[', ']');
+                if (System.Net.IPAddress.TryParse(rawAddr, out var ipAddr))
+                {
+                    var cidr = ipAddr.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+                        ? $"{ipAddr}/128"
+                        : $"{ipAddr}/32";
+                    _coreConfig.route.rules.Add(new()
+                    {
+                        ip_cidr = [cidr],
+                        outbound = Global.DirectTag,
+                    });
+                }
+                else if (Utils.IsDomain(rawAddr))
+                {
+                    _coreConfig.route.rules.Add(new()
+                    {
+                        domain = [rawAddr],
+                        outbound = Global.DirectTag,
+                    });
+                }
+            }
             if (context.IsTunEnabled)
             {
                 _coreConfig.route.auto_detect_interface = true;
@@ -348,6 +371,11 @@ public partial class CoreConfigSingboxService
                     directExeSet.Add(exePath);
                 }
             }
+        }
+        var ymbkExe = YamabikoManager.GetExecutablePath();
+        if (File.Exists(ymbkExe))
+        {
+            directExeSet.Add(ymbkExe);
         }
 
         return directExeSet.ToList();

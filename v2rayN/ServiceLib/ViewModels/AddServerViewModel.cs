@@ -112,6 +112,39 @@ public partial class AddServerViewModel : MyReactiveObject, ICloseable
     public partial string WarpAddress { get; set; }
 
     [Reactive]
+    public partial string TsubasaTransport { get; set; }
+
+    [Reactive]
+    public partial string TsubasaLook { get; set; }
+
+    [Reactive]
+    public partial string TsubasaLookName { get; set; }
+
+    [Reactive]
+    public partial bool TsubasaFec { get; set; }
+
+    [Reactive]
+    public partial string TsubasaFecTarget { get; set; }
+
+    [Reactive]
+    public partial bool TsubasaObfs { get; set; }
+
+    [Reactive]
+    public partial int TsubasaPaths { get; set; }
+
+    [Reactive]
+    public partial string TsubasaHop { get; set; }
+
+    [Reactive]
+    public partial string TsubasaMaxRate { get; set; }
+
+    [Reactive]
+    public partial string TsubasaWindow { get; set; }
+
+    [Reactive]
+    public partial bool TsubasaStreamsTcp { get; set; }
+
+    [Reactive]
     public partial string Network { get; set; }
 
     [Reactive]
@@ -469,6 +502,17 @@ public partial class AddServerViewModel : MyReactiveObject, ICloseable
         WarpPublicKey = protocolExtra.WarpPublicKey ?? string.Empty;
         WarpPrivateKey = protocolExtra.WarpPrivateKey ?? string.Empty;
         WarpAddress = protocolExtra.WarpAddress ?? string.Empty;
+        TsubasaTransport = protocolExtra.TsubasaTransport ?? "udp";
+        TsubasaLook = protocolExtra.TsubasaLook ?? "quic";
+        TsubasaLookName = protocolExtra.TsubasaLookName ?? (SelectedSource?.Sni ?? "www.bing.com");
+        TsubasaFec = protocolExtra.TsubasaFec ?? true;
+        TsubasaFecTarget = protocolExtra.TsubasaFecTarget is > 0 ? protocolExtra.TsubasaFecTarget.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty;
+        TsubasaObfs = protocolExtra.TsubasaObfs ?? false;
+        TsubasaPaths = protocolExtra.TsubasaPaths is >= 1 ? protocolExtra.TsubasaPaths.Value : 4;
+        TsubasaHop = protocolExtra.TsubasaHop ?? "10m";
+        TsubasaMaxRate = protocolExtra.TsubasaMaxRate ?? string.Empty;
+        TsubasaWindow = protocolExtra.TsubasaWindow ?? string.Empty;
+        TsubasaStreamsTcp = protocolExtra.TsubasaStreamsTcp ?? true;
 
         var transport = SelectedSource?.GetTransportExtra() ?? new();
         RawHeaderType = transport.RawHeaderType ?? Global.None;
@@ -623,6 +667,17 @@ public partial class AddServerViewModel : MyReactiveObject, ICloseable
             WarpPublicKey = WarpPublicKey.NullIfEmpty(),
             WarpPrivateKey = WarpPrivateKey.NullIfEmpty(),
             WarpAddress = WarpAddress.NullIfEmpty(),
+            TsubasaTransport = SelectedSource.ConfigType == EConfigType.Tsubasa ? (TsubasaTransport.NullIfEmpty() ?? "udp") : null,
+            TsubasaLook = SelectedSource.ConfigType == EConfigType.Tsubasa ? (TsubasaLook ?? "quic").Trim().ToLowerInvariant() : null,
+            TsubasaLookName = SelectedSource.ConfigType == EConfigType.Tsubasa ? TsubasaLookName.NullIfEmpty() : null,
+            TsubasaFec = SelectedSource.ConfigType == EConfigType.Tsubasa ? TsubasaFec : null,
+            TsubasaFecTarget = SelectedSource.ConfigType == EConfigType.Tsubasa && double.TryParse(TsubasaFecTarget, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ft) && ft > 0 ? ft : null,
+            TsubasaObfs = SelectedSource.ConfigType == EConfigType.Tsubasa ? TsubasaObfs : null,
+            TsubasaPaths = SelectedSource.ConfigType == EConfigType.Tsubasa ? Math.Clamp(TsubasaPaths <= 0 ? 4 : TsubasaPaths, 1, 16) : null,
+            TsubasaHop = SelectedSource.ConfigType == EConfigType.Tsubasa ? TsubasaHop.NullIfEmpty() : null,
+            TsubasaMaxRate = SelectedSource.ConfigType == EConfigType.Tsubasa ? TsubasaMaxRate.NullIfEmpty() : null,
+            TsubasaWindow = SelectedSource.ConfigType == EConfigType.Tsubasa ? TsubasaWindow.NullIfEmpty() : null,
+            TsubasaStreamsTcp = SelectedSource.ConfigType == EConfigType.Tsubasa ? TsubasaStreamsTcp : null,
         });
         SelectedSource.SetTransportExtra(new TransportExtraItem
         {

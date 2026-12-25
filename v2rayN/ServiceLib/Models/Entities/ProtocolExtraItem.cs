@@ -62,4 +62,19 @@ public record ProtocolExtraItem
 
     // custom outbound
     public bool? IsSingboxEndpoint { get; init; }
+
+    // tsubasa (yamabiko)
+    public string? TsubasaTransport { get; init; }
+    public string? TsubasaLook { get; init; }
+    public string? TsubasaLookName { get; init; }
+    public bool? TsubasaFec { get; init; }
+    public double? TsubasaFecTarget { get; init; }
+    public bool? TsubasaObfs { get; init; }
+    public string? TsubasaObfsPrefix { get; init; }
+    public int? TsubasaPaths { get; init; }
+    public string? TsubasaHop { get; init; }
+    public string? TsubasaMaxRate { get; init; }
+    public string? TsubasaWindow { get; init; }
+    public bool? TsubasaStreamsTcp { get; init; }
+    public string? TsubasaVia { get; init; }
 }

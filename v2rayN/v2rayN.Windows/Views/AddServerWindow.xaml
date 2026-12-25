@@ -968,6 +968,158 @@
                         </Expander>
                     </Grid>
 
+                    <Grid
+                        x:Name="gridTsubasa"
+                        Grid.Row="2"
+                        Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="220" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock
+                            Grid.Row="0"
+                            Grid.Column="0"
+                            Style="{StaticResource FormLabel}"
+                            Text="Password" />
+                        <TextBox
+                            x:Name="txtPassword15"
+                            Grid.Row="0"
+                            Grid.Column="1"
+                            Margin="{StaticResource Margin4}"
+                            Style="{StaticResource DefTextBox}" />
+
+                        <TextBlock
+                            Grid.Row="1"
+                            Grid.Column="0"
+                            Style="{StaticResource FormLabel}"
+                            Text="Transport" />
+                        <ComboBox
+                            x:Name="cmbTransport15"
+                            Grid.Row="1"
+                            Grid.Column="1"
+                            Width="220"
+                            Margin="{StaticResource Margin4}"
+                            HorizontalAlignment="Left"
+                            Style="{StaticResource DefComboBox}" />
+
+                        <TextBlock
+                            Grid.Row="2"
+                            Grid.Column="0"
+                            Style="{StaticResource FormLabel}"
+                            Text="Look (quic / tls / empty)" />
+                        <ComboBox
+                            x:Name="cmbLook15"
+                            Grid.Row="2"
+                            Grid.Column="1"
+                            Width="220"
+                            Margin="{StaticResource Margin4}"
+                            HorizontalAlignment="Left"
+                            Style="{StaticResource DefComboBox}" />
+
+                        <TextBlock
+                            Grid.Row="3"
+                            Grid.Column="0"
+                            Style="{StaticResource FormLabel}"
+                            Text="SNI (look-name)" />
+                        <TextBox
+                            x:Name="txtLookName15"
+                            Grid.Row="3"
+                            Grid.Column="1"
+                            Margin="{StaticResource Margin4}"
+                            materialDesign:HintAssist.Hint="www.bing.com"
+                            Style="{StaticResource DefTextBox}" />
+
+                        <TextBlock
+                            Grid.Row="4"
+                            Grid.Column="0"
+                            Style="{StaticResource FormLabel}"
+                            Text="FEC / Obfs / Streams TCP" />
+                        <StackPanel
+                            Grid.Row="4"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal">
+                            <ToggleButton x:Name="togFec15" Margin="{StaticResource Margin4}" VerticalAlignment="Center" />
+                            <TextBlock Margin="2,0,12,0" VerticalAlignment="Center" Text="FEC" />
+                            <ToggleButton x:Name="togObfs15" Margin="{StaticResource Margin4}" VerticalAlignment="Center" />
+                            <TextBlock Margin="2,0,12,0" VerticalAlignment="Center" Text="Obfs" />
+                            <ToggleButton x:Name="togStreamsTcp15" Margin="{StaticResource Margin4}" VerticalAlignment="Center" />
+                            <TextBlock Margin="2,0,8,0" VerticalAlignment="Center" Text="Streams TCP" />
+                        </StackPanel>
+
+                        <TextBlock
+                            Grid.Row="5"
+                            Grid.Column="0"
+                            Style="{StaticResource FormLabel}"
+                            Text="Paths / Hop" />
+                        <StackPanel
+                            Grid.Row="5"
+                            Grid.Column="1"
+                            Orientation="Horizontal">
+                            <TextBox
+                                x:Name="txtPaths15"
+                                Width="90"
+                                Margin="{StaticResource Margin4}"
+                                materialDesign:HintAssist.Hint="4"
+                                Style="{StaticResource DefTextBox}" />
+                            <TextBox
+                                x:Name="txtHop15"
+                                Width="120"
+                                Margin="{StaticResource Margin4}"
+                                materialDesign:HintAssist.Hint="10m"
+                                Style="{StaticResource DefTextBox}" />
+                        </StackPanel>
+
+                        <TextBlock
+                            Grid.Row="6"
+                            Grid.Column="0"
+                            Style="{StaticResource FormLabel}"
+                            Text="Max Rate / Window" />
+                        <StackPanel
+                            Grid.Row="6"
+                            Grid.Column="1"
+                            Orientation="Horizontal">
+                            <TextBox
+                                x:Name="txtMaxRate15"
+                                Width="105"
+                                Margin="{StaticResource Margin4}"
+                                materialDesign:HintAssist.Hint="e.g. 200M"
+                                Style="{StaticResource DefTextBox}" />
+                            <TextBox
+                                x:Name="txtWindow15"
+                                Width="105"
+                                Margin="{StaticResource Margin4}"
+                                materialDesign:HintAssist.Hint="e.g. 32M"
+                                Style="{StaticResource DefTextBox}" />
+                        </StackPanel>
+
+                        <TextBlock
+                            Grid.Row="7"
+                            Grid.Column="0"
+                            Style="{StaticResource FormLabel}"
+                            Text="FEC Target (optional)" />
+                        <TextBox
+                            x:Name="txtFecTarget15"
+                            Grid.Row="7"
+                            Grid.Column="1"
+                            Width="120"
+                            Margin="{StaticResource Margin4}"
+                            HorizontalAlignment="Left"
+                            materialDesign:HintAssist.Hint="e.g. 0.001"
+                            Style="{StaticResource DefTextBox}" />
+                    </Grid>
+
                     <Grid x:Name="gridMux" Grid.Row="3">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="220" />

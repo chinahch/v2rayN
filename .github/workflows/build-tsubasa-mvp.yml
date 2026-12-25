@@ -1,0 +1,88 @@
+name: Build v2rayN Tsubasa MVP (Windows x64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to create/update a GitHub Release with the ZIP'
+        required: false
+        type: string
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish AmazTool and v2rayN WPF (win-x64)
+        shell: pwsh
+        working-directory: ./v2rayN
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:GITHUB_WORKSPACE 'dist/v2rayN-windows-64'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          dotnet publish ./AmazTool/AmazTool.csproj -c Release -r win-x64 -p:SelfContained=true -p:PublishTrimmed=true -p:EnableWindowsTargeting=true -o $outDir
+          dotnet publish ./v2rayN.Windows/v2rayN.Windows.csproj -c Release -r win-x64 -p:SelfContained=true -p:EnableWindowsTargeting=true -o $outDir
+
+      - name: Bundle v2rayN-core-bin (Xray, sing-box, geo data)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zipPath = Join-Path $env:GITHUB_WORKSPACE 'dist/v2rayN-tsubasa-mvp-windows-64.zip'
+          $coreZipUrl = 'https://github.com/2dust/v2rayN-core-bin/raw/refs/heads/master/v2rayN-windows-64.zip'
+          Invoke-WebRequest -Uri $coreZipUrl -OutFile $zipPath -UseBasicParsing
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $pkgDir = Join-Path $env:GITHUB_WORKSPACE 'dist/v2rayN-windows-64'
+          $extractDir = Join-Path $env:GITHUB_WORKSPACE 'dist/core-tmp'
+          if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractDir)
+          $inner = Join-Path $extractDir 'v2rayN-windows-64'
+          if (Test-Path $inner) {
+            Copy-Item -Path (Join-Path $inner '*') -Destination $pkgDir -Recurse -Force
+          } else {
+            Copy-Item -Path (Join-Path $extractDir '*') -Destination $pkgDir -Recurse -Force
+          }
+          Remove-Item -Force $zipPath
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($pkgDir, $zipPath, [System.IO.Compression.CompressionLevel]::Fastest, $true)
+          $item = Get-Item $zipPath
+          Write-Host "Built $($item.FullName) ($([math]::Round($item.Length / 1MB, 1)) MB)"
+          Get-FileHash -LiteralPath $zipPath -Algorithm SHA256 | Format-List
+
+      - name: Upload ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2rayN-tsubasa-mvp-windows-64
+          path: dist/v2rayN-tsubasa-mvp-windows-64.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (if release_tag set)
+        if: inputs.release_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = 'dist/v2rayN-tsubasa-mvp-windows-64.zip'
+          $exists = gh release view $TAG 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $TAG $zip --title "v2rayN Tsubasa MVP $TAG" --notes "Fork of 2dust/v2rayN with native tsubasa:// (look=quic/tls/obfs) import, ?format=tsubasa subscription support, automatic official yamabiko.exe sidecar download & management, and automatic direct/TUN bypass. Official yamabiko binary is downloaded on first use (PolyForm Noncommercial 1.0.0)."
+          } else {
+            gh release upload $TAG $zip --clobber
+          }

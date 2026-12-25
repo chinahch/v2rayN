@@ -148,6 +148,21 @@ public partial class AddServerWindow
                             this.Bind(ViewModel, vm => vm.WarpPrivateKey, v => v.txtWarpPrivateKey.Text).DisposeWith(currentTypeDisposables);
                             this.Bind(ViewModel, vm => vm.WarpAddress, v => v.txtWarpAddress.Text).DisposeWith(currentTypeDisposables);
                             break;
+
+                        case EConfigType.Tsubasa:
+                            this.Bind(ViewModel, vm => vm.SelectedSource.Password, v => v.txtPassword15.Text).DisposeWith(currentTypeDisposables);
+                            this.Bind(ViewModel, vm => vm.TsubasaTransport, v => v.cmbTransport15.Text).DisposeWith(currentTypeDisposables);
+                            this.Bind(ViewModel, vm => vm.TsubasaLook, v => v.cmbLook15.Text).DisposeWith(currentTypeDisposables);
+                            this.Bind(ViewModel, vm => vm.TsubasaLookName, v => v.txtLookName15.Text).DisposeWith(currentTypeDisposables);
+                            this.Bind(ViewModel, vm => vm.TsubasaFec, v => v.togFec15.IsChecked).DisposeWith(currentTypeDisposables);
+                            this.Bind(ViewModel, vm => vm.TsubasaObfs, v => v.togObfs15.IsChecked).DisposeWith(currentTypeDisposables);
+                            this.Bind(ViewModel, vm => vm.TsubasaStreamsTcp, v => v.togStreamsTcp15.IsChecked).DisposeWith(currentTypeDisposables);
+                            this.Bind(ViewModel, vm => vm.TsubasaPaths, v => v.txtPaths15.Text).DisposeWith(currentTypeDisposables);
+                            this.Bind(ViewModel, vm => vm.TsubasaHop, v => v.txtHop15.Text).DisposeWith(currentTypeDisposables);
+                            this.Bind(ViewModel, vm => vm.TsubasaMaxRate, v => v.txtMaxRate15.Text).DisposeWith(currentTypeDisposables);
+                            this.Bind(ViewModel, vm => vm.TsubasaWindow, v => v.txtWindow15.Text).DisposeWith(currentTypeDisposables);
+                            this.Bind(ViewModel, vm => vm.TsubasaFecTarget, v => v.txtFecTarget15.Text).DisposeWith(currentTypeDisposables);
+                            break;
                     }
                 })
                 .DisposeWith(disposables);
@@ -339,6 +354,16 @@ public partial class AddServerWindow
                 {
                     profileItem.StreamSecurity = lstStreamSecurity.First();
                 }
+                break;
+
+            case EConfigType.Tsubasa:
+                gridTsubasa.Visibility = Visibility.Visible;
+                sepa2.Visibility = Visibility.Collapsed;
+                gridTransport.Visibility = Visibility.Collapsed;
+                gridTls.Visibility = Visibility.Collapsed;
+                gridFinalmask.Visibility = Visibility.Collapsed;
+                cmbTransport15.ItemsSource = Global.TsubasaTransports;
+                cmbLook15.ItemsSource = Global.TsubasaLooks;
                 break;
         }
 

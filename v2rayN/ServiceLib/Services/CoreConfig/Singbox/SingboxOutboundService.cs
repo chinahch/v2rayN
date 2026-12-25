@@ -333,6 +333,17 @@ public partial class CoreConfigSingboxService
                         outbound.udp_over_tcp = protocolExtra.Uot == true ? true : null;
                         break;
                     }
+                case EConfigType.Tsubasa:
+                    {
+                        outbound.type = "socks";
+                        outbound.server = Global.Loopback;
+                        outbound.server_port = YamabikoManager.Instance.GetLocalPort(_node.IndexId);
+                        outbound.username = null;
+                        outbound.password = null;
+                        outbound.tls = null;
+                        outbound.transport = null;
+                        return;
+                    }
             }
 
             FillOutboundTls(outbound);

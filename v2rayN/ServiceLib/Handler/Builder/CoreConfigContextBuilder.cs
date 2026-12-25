@@ -112,24 +112,47 @@ public class CoreConfigContextBuilder
             return outboundTag;
         }
 
-        if (context.IsTunEnabled && context.AppConfig.TunModeItem.RouteExcludeAddress is { Count: > 0 })
+        if (context.IsTunEnabled)
         {
-            var appConfig = JsonUtils.DeepCopy(config);
-            var routeExcludeAddressList = new List<string>();
-            foreach (var addr in context.AppConfig.TunModeItem.RouteExcludeAddress)
+            var tsubasaBypassCidrs = new List<string>();
+            if (context.Node.ConfigType == EConfigType.Tsubasa)
             {
-                try
-                {
-                    IPNetwork2.Parse(addr);
-                    routeExcludeAddressList.Add(addr);
-                }
-                catch
-                {
-                    validatorResult.Warnings.Add(string.Format(ResUI.MsgTunRouteExcludeInvalidAddress, addr));
-                }
+                tsubasaBypassCidrs.AddRange(await YamabikoManager.ResolveBypassCidrsAsync(context.Node.Address));
             }
-            appConfig.TunModeItem.RouteExcludeAddress = routeExcludeAddressList;
-            context = context with { AppConfig = appConfig };
+            foreach (var p in context.AllProxiesMap.Values.Where(x => x.ConfigType == EConfigType.Tsubasa))
+            {
+                tsubasaBypassCidrs.AddRange(await YamabikoManager.ResolveBypassCidrsAsync(p.Address));
+            }
+
+            if (context.AppConfig.TunModeItem.RouteExcludeAddress is { Count: > 0 } || tsubasaBypassCidrs.Count > 0)
+            {
+                var appConfig = JsonUtils.DeepCopy(config);
+                var routeExcludeAddressList = new List<string>();
+                if (context.AppConfig.TunModeItem.RouteExcludeAddress is { Count: > 0 })
+                {
+                    foreach (var addr in context.AppConfig.TunModeItem.RouteExcludeAddress)
+                    {
+                        try
+                        {
+                            IPNetwork2.Parse(addr);
+                            routeExcludeAddressList.Add(addr);
+                        }
+                        catch
+                        {
+                            validatorResult.Warnings.Add(string.Format(ResUI.MsgTunRouteExcludeInvalidAddress, addr));
+                        }
+                    }
+                }
+                foreach (var cidr in tsubasaBypassCidrs)
+                {
+                    if (!routeExcludeAddressList.Contains(cidr, StringComparer.OrdinalIgnoreCase))
+                    {
+                        routeExcludeAddressList.Add(cidr);
+                    }
+                }
+                appConfig.TunModeItem.RouteExcludeAddress = routeExcludeAddressList;
+                context = context with { AppConfig = appConfig };
+            }
         }
         if (!context.AppConfig.CoreBasicItem.SendThrough.IsNullOrEmpty()
             && !Utils.IsLocalIP(context.AppConfig.CoreBasicItem.SendThrough))
