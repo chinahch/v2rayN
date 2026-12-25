@@ -943,7 +943,14 @@ public class Utils
     {
         try
         {
-            return Assembly.GetExecutingAssembly()?.GetName()?.Version?.ToString(3) ?? "0.0";
+            var asm = Assembly.GetExecutingAssembly();
+            var infoVer = asm?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(infoVer))
+            {
+                var plusIdx = infoVer.IndexOf('+');
+                return plusIdx >= 0 ? infoVer[..plusIdx] : infoVer;
+            }
+            return asm?.GetName()?.Version?.ToString(3) ?? "0.0";
         }
         catch (Exception ex)
         {

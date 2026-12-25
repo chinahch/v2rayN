@@ -33,12 +33,18 @@ jobs:
       - name: Publish AmazTool and v2rayN WPF (win-x64)
         shell: pwsh
         working-directory: ./v2rayN
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           $ErrorActionPreference = 'Stop'
           $outDir = Join-Path $env:GITHUB_WORKSPACE 'dist/v2rayN-windows-64'
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $verArg = @()
+          if ($env:RELEASE_TAG -and $env:RELEASE_TAG.Trim() -ne '') {
+            $verArg = @("-p:Version=$($env:RELEASE_TAG.Trim().TrimStart('v'))")
+          }
           dotnet publish ./AmazTool/AmazTool.csproj -c Release -r win-x64 -p:SelfContained=true -p:PublishTrimmed=true -p:EnableWindowsTargeting=true -o $outDir
-          dotnet publish ./v2rayN.Windows/v2rayN.Windows.csproj -c Release -r win-x64 -p:SelfContained=true -p:EnableWindowsTargeting=true -o $outDir
+          dotnet publish ./v2rayN.Windows/v2rayN.Windows.csproj -c Release -r win-x64 -p:SelfContained=true -p:EnableWindowsTargeting=true @verArg -o $outDir
 
       - name: Bundle v2rayN-core-bin (Xray, sing-box, geo data)
         shell: pwsh
