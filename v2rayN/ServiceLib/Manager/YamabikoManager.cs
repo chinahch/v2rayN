@@ -93,7 +93,7 @@ public sealed class YamabikoManager
                 safeId = "active";
             }
             var tomlPath = Utils.GetBinConfigPath($"yamabiko_{safeId}.toml");
-            var started = await SpawnSidecarAsync(exeResult.ExePath, node, socksPort, ctrlPort, tomlPath, updateFunc, waitForSocksFirst: false);
+            var started = await SpawnSidecarAsync(exeResult.ExePath, node, socksPort, ctrlPort, tomlPath, updateFunc, waitForSocksFirst: true);
             if (!started.Success)
             {
                 return (false, 0, started.Message);
