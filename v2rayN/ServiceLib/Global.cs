@@ -403,10 +403,8 @@ public class Global
     public static readonly List<string> TsubasaTransports =
     [
         "udp",
-        "tcp",
         "faketcp",
         "faketcp-auto",
-        "auto",
     ];
 
     public static readonly List<string> TsubasaLooks =

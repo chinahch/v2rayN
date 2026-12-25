@@ -15,8 +15,8 @@ namespace ServiceLib.Manager;
 /// </summary>
 public sealed class YamabikoManager
 {
-    public const string DefaultYamabikoVersion = "v310.34";
-    public const string DefaultWindowsAmd64ZipUrl = "https://github.com/AFK-in-RL/yamabiko/releases/download/v310.34/yamabiko-310.34-windows-amd64.zip";
+    public const string DefaultYamabikoVersion = "v312.25";
+    public const string DefaultWindowsAmd64ZipUrl = "https://github.com/AFK-in-RL/yamabiko/releases/download/v312.25/yamabiko-312.25-windows-amd64.zip";
 
     private static readonly Lazy<YamabikoManager> _instance = new(() => new());
     public static YamabikoManager Instance => _instance.Value;
@@ -395,16 +395,17 @@ public sealed class YamabikoManager
         }
 
         var transport = (extra.TsubasaTransport ?? node.Network ?? "udp").Trim().ToLowerInvariant();
+        if (transport == "auto")
+        {
+            transport = "faketcp-auto";
+        }
         if (!Global.TsubasaTransports.Contains(transport))
         {
             transport = "udp";
         }
 
+        // yamabiko 312.25 supports paths > 1 on udp, faketcp, and faketcp-auto.
         var paths = extra.TsubasaPaths is >= 1 ? Math.Clamp(extra.TsubasaPaths.Value, 1, 16) : 4;
-        if (transport is "faketcp" or "faketcp-auto" or "tcp")
-        {
-            paths = 1;
-        }
 
         var look = (extra.TsubasaLook ?? node.StreamSecurity ?? string.Empty).Trim().ToLowerInvariant();
         var sni = (extra.TsubasaLookName ?? node.Sni ?? string.Empty).Trim();
@@ -415,7 +416,7 @@ public sealed class YamabikoManager
 
         if (look is "quic" or "tls")
         {
-            look = transport is "tcp" or "faketcp" ? "tls" : "quic";
+            look = transport == "faketcp" ? "tls" : "quic";
         }
 
         var fecEnabled = extra.TsubasaFec ?? true;
