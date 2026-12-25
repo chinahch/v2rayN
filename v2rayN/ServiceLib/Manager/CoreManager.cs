@@ -130,6 +130,10 @@ public class CoreManager
 
     public async Task<ProcessService?> LoadCoreConfigSpeedtest(List<ServerTestItem> selecteds)
     {
+        var tempHandle = await YamabikoManager.Instance.StartTemporaryForSpeedtestAsync(
+            selecteds.Select(s => s.Profile).Where(p => p != null)!,
+            _updateFunc);
+
         var coreType = selecteds.FirstOrDefault()?.CoreType == ECoreType.sing_box ? ECoreType.sing_box : ECoreType.Xray;
         var fileName = string.Format(Global.CoreSpeedtestConfigFileName, Utils.GetGuid(false));
         var configPath = Utils.GetBinConfigPath(fileName);
@@ -137,6 +141,7 @@ public class CoreManager
         await UpdateFunc(false, result.Msg);
         if (result.Success != true)
         {
+            tempHandle?.Dispose();
             return null;
         }
 
@@ -144,7 +149,14 @@ public class CoreManager
         await UpdateFunc(false, configPath);
 
         var coreInfo = CoreInfoManager.Instance.GetCoreInfo(coreType);
-        return await RunProcess(coreInfo, fileName, true, false);
+        var proc = await RunProcess(coreInfo, fileName, true, false);
+        if (proc == null)
+        {
+            tempHandle?.Dispose();
+            return null;
+        }
+        AttachTempCleanup(proc, tempHandle);
+        return proc;
     }
 
     public async Task<ProcessService?> LoadCoreConfigSpeedtest(ServerTestItem testItem)
@@ -155,18 +167,53 @@ public class CoreManager
             return null;
         }
 
+        var tempHandle = node.ConfigType == EConfigType.Tsubasa
+            ? await YamabikoManager.Instance.StartTemporaryForSpeedtestAsync([node], _updateFunc)
+            : null;
+
         var fileName = string.Format(Global.CoreSpeedtestConfigFileName, Utils.GetGuid(false));
         var configPath = Utils.GetBinConfigPath(fileName);
         var (context, _) = await CoreConfigContextBuilder.Build(_config, node);
         var result = await CoreConfigHandler.GenerateClientSpeedtestConfig(_config, context, testItem, configPath);
         if (result.Success != true)
         {
+            tempHandle?.Dispose();
             return null;
         }
 
         var coreType = context.RunCoreType;
         var coreInfo = CoreInfoManager.Instance.GetCoreInfo(coreType);
-        return await RunProcess(coreInfo, fileName, true, false);
+        var proc = await RunProcess(coreInfo, fileName, true, false);
+        if (proc == null)
+        {
+            tempHandle?.Dispose();
+            return null;
+        }
+        AttachTempCleanup(proc, tempHandle);
+        return proc;
+    }
+
+    private static void AttachTempCleanup(ProcessService proc, IDisposable? tempHandle)
+    {
+        if (tempHandle == null)
+        {
+            return;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (!proc.HasExited)
+                {
+                    await Task.Delay(500);
+                }
+            }
+            catch { /* ignore */ }
+            finally
+            {
+                tempHandle.Dispose();
+            }
+        });
     }
 
     public async Task CoreStop()

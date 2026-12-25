@@ -4,7 +4,6 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace ServiceLib.Manager;
@@ -12,6 +11,7 @@ namespace ServiceLib.Manager;
 /// <summary>
 /// Manages local official yamabiko sidecar process(es) for EConfigType.Tsubasa nodes.
 /// Downloads official AFK-in-RL/yamabiko binary on first use (keeps release ZIP license-clean).
+/// Supports both a persistent active sidecar and temporary sidecars for RealPing/Speedtest.
 /// </summary>
 public sealed class YamabikoManager
 {
@@ -23,6 +23,7 @@ public sealed class YamabikoManager
 
     private const string _tag = "YamabikoManager";
     private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly SemaphoreSlim _downloadLock = new(1, 1);
     private readonly ConcurrentDictionary<string, int> _portMap = new();
     private Process? _process;
     private string? _activeIndexId;
@@ -67,14 +68,10 @@ public sealed class YamabikoManager
         await _lock.WaitAsync();
         try
         {
-            var exePath = GetExecutablePath();
-            if (!File.Exists(exePath))
+            var exeResult = await EnsureExecutableAsync(updateFunc);
+            if (!exeResult.Success)
             {
-                var downloaded = await DownloadYamabikoAsync(exePath, updateFunc);
-                if (!downloaded.Success)
-                {
-                    return (false, 0, downloaded.Message);
-                }
+                return (false, 0, exeResult.Message);
             }
 
             StopProcessLocked();
@@ -90,78 +87,24 @@ public sealed class YamabikoManager
             }
             var ctrlPort = FindFreeTcpPort();
 
-            var tomlContent = RenderClientToml(node, socksPort, ctrlPort);
             var safeId = new string((node.IndexId ?? "active").Where(char.IsLetterOrDigit).ToArray());
             if (safeId.IsNullOrEmpty())
             {
                 safeId = "active";
             }
             var tomlPath = Utils.GetBinConfigPath($"yamabiko_{safeId}.toml");
-            var configDir = Path.GetDirectoryName(tomlPath);
-            if (configDir.IsNotEmpty())
+            var started = await SpawnSidecarAsync(exeResult.ExePath, node, socksPort, ctrlPort, tomlPath, updateFunc, waitForSocksFirst: false);
+            if (!started.Success)
             {
-                Directory.CreateDirectory(configDir);
+                return (false, 0, started.Message);
             }
-            await File.WriteAllTextAsync(tomlPath, tomlContent, new UTF8Encoding(false));
 
-            var args = $"-config \"{tomlPath}\"";
-            var psi = new ProcessStartInfo
-            {
-                FileName = exePath,
-                Arguments = args,
-                WorkingDirectory = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-            };
-
-            var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            var recentErr = new ConcurrentQueue<string>();
-            proc.OutputDataReceived += (_, e) =>
-            {
-                if (!string.IsNullOrEmpty(e.Data))
-                {
-                    _ = updateFunc?.Invoke(false, $"[yamabiko] {e.Data}");
-                }
-            };
-            proc.ErrorDataReceived += (_, e) =>
-            {
-                if (!string.IsNullOrEmpty(e.Data))
-                {
-                    recentErr.Enqueue(e.Data);
-                    while (recentErr.Count > 10)
-                    {
-                        recentErr.TryDequeue(out string? _);
-                    }
-                    _ = updateFunc?.Invoke(false, $"[yamabiko] {e.Data}");
-                }
-            };
-
-            if (!proc.Start())
-            {
-                proc.Dispose();
-                return (false, 0, "Failed to start yamabiko process.");
-            }
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-
-            _process = proc;
+            _process = started.Process;
             _activeIndexId = node.IndexId;
             _activePort = socksPort;
             _activeCtrlPort = ctrlPort;
 
-            var ready = await WaitForLocalTcpPortAsync(socksPort, proc, TimeSpan.FromSeconds(6));
-            if (!ready)
-            {
-                var detail = recentErr.Count > 0 ? string.Join(" | ", recentErr) : "timeout waiting for SOCKS port";
-                StopProcessLocked();
-                return (false, 0, $"yamabiko failed to listen on 127.0.0.1:{socksPort}: {detail}");
-            }
-
-            _ = updateFunc?.Invoke(false, $"[yamabiko] listening on 127.0.0.1:{socksPort} ({node.Remarks})");
+            _ = updateFunc?.Invoke(false, $"[yamabiko] active for {node.Remarks} (socks=127.0.0.1:{socksPort}, ctrl=127.0.0.1:{ctrlPort})");
             return (true, socksPort, "OK");
         }
         catch (Exception ex)
@@ -176,6 +119,113 @@ public sealed class YamabikoManager
         }
     }
 
+    public sealed class TempSidecarHandle : IDisposable
+    {
+        private readonly List<(Process Proc, string TomlPath)> _items;
+        private int _disposed;
+
+        internal TempSidecarHandle(List<(Process Proc, string TomlPath)> items)
+        {
+            _items = items;
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+            foreach (var (proc, tomlPath) in _items)
+            {
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                        proc.WaitForExit(1000);
+                    }
+                }
+                catch { /* ignore */ }
+                finally
+                {
+                    proc.Dispose();
+                }
+                try
+                {
+                    if (File.Exists(tomlPath))
+                    {
+                        File.Delete(tomlPath);
+                    }
+                }
+                catch { /* ignore */ }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Starts temporary yamabiko sidecar(s) for RealPing / Speedtest nodes.
+    /// Caller disposes the returned handle when the speedtest core process exits.
+    /// </summary>
+    public async Task<TempSidecarHandle?> StartTemporaryForSpeedtestAsync(
+        IEnumerable<ProfileItem> nodes,
+        Func<bool, string, Task>? updateFunc = null)
+    {
+        var tsubasaNodes = nodes
+            .Where(n => n != null && n.ConfigType == EConfigType.Tsubasa && n.IndexId.IsNotEmpty())
+            .GroupBy(n => n.IndexId)
+            .Select(g => g.First())
+            .ToList();
+
+        if (tsubasaNodes.Count == 0)
+        {
+            return null;
+        }
+
+        var exeResult = await EnsureExecutableAsync(updateFunc);
+        if (!exeResult.Success)
+        {
+            _ = updateFunc?.Invoke(false, exeResult.Message);
+            return null;
+        }
+
+        var spawned = new List<(Process Proc, string TomlPath)>();
+        var lockObj = new object();
+
+        var tasks = tsubasaNodes.Select(async node =>
+        {
+            // Reuse active persistent sidecar if already running for this node
+            if (_process is { HasExited: false } && _activeIndexId == node.IndexId && _activePort > 0)
+            {
+                _portMap[node.IndexId] = _activePort;
+                return;
+            }
+
+            var socksPort = FindFreeTcpPort();
+            var ctrlPort = FindFreeTcpPort();
+            var tomlPath = Utils.GetBinConfigPath($"yamabiko_test_{Guid.NewGuid():N}.toml");
+
+            // Store the allocated port immediately so speedtest config generation uses it even if handshake takes a moment
+            _portMap[node.IndexId] = socksPort;
+
+            var started = await SpawnSidecarAsync(exeResult.ExePath, node, socksPort, ctrlPort, tomlPath, updateFunc, waitForSocksFirst: true);
+            if (started.Success && started.Process != null)
+            {
+                lock (lockObj)
+                {
+                    spawned.Add((started.Process, tomlPath));
+                }
+            }
+            else
+            {
+                try { if (File.Exists(tomlPath)) File.Delete(tomlPath); } catch { /* ignore */ }
+                _ = updateFunc?.Invoke(false, $"[yamabiko-test] {node.Remarks}: {started.Message}");
+            }
+        });
+
+        await Task.WhenAll(tasks);
+        return spawned.Count > 0 ? new TempSidecarHandle(spawned) : null;
+    }
+
     public async Task StopAsync()
     {
         await _lock.WaitAsync();
@@ -187,6 +237,83 @@ public sealed class YamabikoManager
         {
             _lock.Release();
         }
+    }
+
+    private async Task<(bool Success, Process? Process, string Message)> SpawnSidecarAsync(
+        string exePath,
+        ProfileItem node,
+        int socksPort,
+        int ctrlPort,
+        string tomlPath,
+        Func<bool, string, Task>? updateFunc,
+        bool waitForSocksFirst)
+    {
+        var tomlContent = RenderClientToml(node, socksPort, ctrlPort);
+        var configDir = Path.GetDirectoryName(tomlPath);
+        if (configDir.IsNotEmpty())
+        {
+            Directory.CreateDirectory(configDir);
+        }
+        await File.WriteAllTextAsync(tomlPath, tomlContent, new UTF8Encoding(false));
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = exePath,
+            Arguments = $"-config \"{tomlPath}\"",
+            WorkingDirectory = Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+
+        var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        var recentErr = new ConcurrentQueue<string>();
+        proc.OutputDataReceived += (_, e) =>
+        {
+            if (!string.IsNullOrEmpty(e.Data))
+            {
+                _ = updateFunc?.Invoke(false, $"[yamabiko] {e.Data}");
+            }
+        };
+        proc.ErrorDataReceived += (_, e) =>
+        {
+            if (!string.IsNullOrEmpty(e.Data))
+            {
+                recentErr.Enqueue(e.Data);
+                while (recentErr.Count > 10)
+                {
+                    recentErr.TryDequeue(out string? _);
+                }
+                _ = updateFunc?.Invoke(false, $"[yamabiko] {e.Data}");
+            }
+        };
+
+        if (!proc.Start())
+        {
+            proc.Dispose();
+            return (false, null, "Failed to start yamabiko process.");
+        }
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+
+        // yamabiko v310.34 binds control immediately (<1s), and only binds socks-listen after the
+        // first successful server handshake. For active mode wait for ctrl (or socks); for speedtest
+        // wait briefly for socks (falling back to ctrl if handshake takes longer).
+        var ready = waitForSocksFirst
+            ? await WaitForPortsAsync(socksPort, ctrlPort, proc, TimeSpan.FromSeconds(5), requireSocks: true)
+            : await WaitForPortsAsync(socksPort, ctrlPort, proc, TimeSpan.FromSeconds(5), requireSocks: false);
+
+        if (!ready && proc.HasExited)
+        {
+            var detail = recentErr.Count > 0 ? string.Join(" | ", recentErr) : "process exited";
+            proc.Dispose();
+            return (false, null, $"yamabiko exited: {detail}");
+        }
+
+        return (true, proc, "OK");
     }
 
     private void StopProcessLocked()
@@ -249,7 +376,6 @@ public sealed class YamabikoManager
             sni = "www.bing.com";
         }
 
-        // Enforce valid look <-> transport pairings matching official yamabiko
         if (look is "quic" or "tls")
         {
             look = transport is "tcp" or "faketcp" ? "tls" : "quic";
@@ -327,9 +453,6 @@ public sealed class YamabikoManager
         return string.Join("\n", lines) + "\n";
     }
 
-    /// <summary>
-    /// Returns CIDR prefixes (/32 or /128) for a Tsubasa server address so TUN excludes it automatically.
-    /// </summary>
     public static async Task<List<string>> ResolveBypassCidrsAsync(string? address)
     {
         var result = new List<string>();
@@ -366,6 +489,30 @@ public sealed class YamabikoManager
         return result;
     }
 
+    private async Task<(bool Success, string ExePath, string Message)> EnsureExecutableAsync(Func<bool, string, Task>? updateFunc)
+    {
+        var exePath = GetExecutablePath();
+        if (File.Exists(exePath))
+        {
+            return (true, exePath, "OK");
+        }
+
+        await _downloadLock.WaitAsync();
+        try
+        {
+            if (File.Exists(exePath))
+            {
+                return (true, exePath, "OK");
+            }
+            var res = await DownloadYamabikoAsync(exePath, updateFunc);
+            return (res.Success, exePath, res.Message);
+        }
+        finally
+        {
+            _downloadLock.Release();
+        }
+    }
+
     private static async Task<(bool Success, string Message)> DownloadYamabikoAsync(
         string targetExePath,
         Func<bool, string, Task>? updateFunc)
@@ -375,25 +522,54 @@ public sealed class YamabikoManager
             return (false, $"yamabiko binary not found at {targetExePath}. Please download official yamabiko ({DefaultYamabikoVersion}) there.");
         }
 
+        var dir = Path.GetDirectoryName(targetExePath)!;
+        Directory.CreateDirectory(dir);
+        var tmpZip = Path.Combine(dir, $"yamabiko-{Guid.NewGuid():N}.zip");
+
+        var proxies = new List<IWebProxy?> { HttpClient.DefaultProxy };
+        foreach (var candidatePort in new[] { 10808, 1086, 1083, 1080 })
+        {
+            if (!IsPortFree(candidatePort))
+            {
+                proxies.Add(new WebProxy($"socks5://127.0.0.1:{candidatePort}"));
+            }
+        }
+        proxies.Add(null); // direct fallback
+
+        Exception? lastError = null;
         try
         {
-            var dir = Path.GetDirectoryName(targetExePath)!;
-            Directory.CreateDirectory(dir);
-            var tmpZip = Path.Combine(dir, $"yamabiko-{Guid.NewGuid():N}.zip");
-
             _ = updateFunc?.Invoke(false, $"[yamabiko] downloading {DefaultYamabikoVersion} from GitHub...");
-            using var handler = new HttpClientHandler
+            var downloaded = false;
+            foreach (var proxy in proxies)
             {
-                AllowAutoRedirect = true,
-                AutomaticDecompression = DecompressionMethods.All,
-            };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(3) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("v2rayN-tsubasa/1.0");
+                try
+                {
+                    using var handler = new HttpClientHandler
+                    {
+                        AllowAutoRedirect = true,
+                        AutomaticDecompression = DecompressionMethods.All,
+                        UseProxy = proxy != null,
+                        Proxy = proxy,
+                    };
+                    using var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(2) };
+                    client.DefaultRequestHeaders.UserAgent.ParseAdd("v2rayN-tsubasa/1.0");
+                    await using var resp = await client.GetStreamAsync(DefaultWindowsAmd64ZipUrl);
+                    await using var fs = File.Create(tmpZip);
+                    await resp.CopyToAsync(fs);
+                    downloaded = true;
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    try { if (File.Exists(tmpZip)) File.Delete(tmpZip); } catch { /* ignore */ }
+                }
+            }
 
-            await using (var resp = await client.GetStreamAsync(DefaultWindowsAmd64ZipUrl))
-            await using (var fs = File.Create(tmpZip))
+            if (!downloaded)
             {
-                await resp.CopyToAsync(fs);
+                return (false, $"Failed to auto-download yamabiko ({DefaultYamabikoVersion}): {lastError?.Message}. You can manually place yamabiko.exe at {targetExePath}.");
             }
 
             using (var archive = ZipFile.OpenRead(tmpZip))
@@ -408,7 +584,6 @@ public sealed class YamabikoManager
                 entry.ExtractToFile(tmpExe, overwrite: true);
                 File.Move(tmpExe, targetExePath, overwrite: true);
 
-                // Extract WinDivert sidecar files if present (required for faketcp on Windows)
                 foreach (var helperName in new[] { "WinDivert.dll", "WinDivert64.sys" })
                 {
                     var hEntry = archive.Entries.FirstOrDefault(e =>
@@ -424,39 +599,60 @@ public sealed class YamabikoManager
                 }
             }
 
-            try { File.Delete(tmpZip); } catch { /* ignore */ }
             _ = updateFunc?.Invoke(false, $"[yamabiko] installed to {targetExePath}");
             return (true, "OK");
         }
         catch (Exception ex)
         {
             Logging.SaveLog(_tag, ex);
-            return (false, $"Failed to auto-download yamabiko ({DefaultYamabikoVersion}): {ex.Message}. You can manually place yamabiko.exe at {targetExePath}.");
+            return (false, $"Failed to install yamabiko ({DefaultYamabikoVersion}): {ex.Message}.");
+        }
+        finally
+        {
+            try { if (File.Exists(tmpZip)) File.Delete(tmpZip); } catch { /* ignore */ }
         }
     }
 
-    private static async Task<bool> WaitForLocalTcpPortAsync(int port, Process proc, TimeSpan timeout)
+    private static async Task<bool> WaitForPortsAsync(int socksPort, int ctrlPort, Process proc, TimeSpan timeout, bool requireSocks)
     {
         var deadline = DateTime.UtcNow + timeout;
+        var ctrlUp = false;
         while (DateTime.UtcNow < deadline)
         {
             if (proc.HasExited)
             {
                 return false;
             }
-            try
+            if (await TryConnectAsync(socksPort))
             {
-                using var tcp = new TcpClient();
-                using var cts = new CancellationTokenSource(250);
-                await tcp.ConnectAsync(IPAddress.Loopback, port, cts.Token);
                 return true;
             }
-            catch
+            if (!ctrlUp && await TryConnectAsync(ctrlPort))
             {
-                await Task.Delay(120);
+                ctrlUp = true;
+                if (!requireSocks)
+                {
+                    return true;
+                }
             }
+            await Task.Delay(120);
         }
-        return false;
+        return ctrlUp;
+    }
+
+    private static async Task<bool> TryConnectAsync(int port)
+    {
+        try
+        {
+            using var tcp = new TcpClient();
+            using var cts = new CancellationTokenSource(200);
+            await tcp.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static int FindFreeTcpPort()
