@@ -210,6 +210,29 @@ public class SubscriptionHandler
             Logging.SaveLog(result);
         }
 
+        if (ret > 0)
+        {
+            try
+            {
+                var activeNode = await ConfigDbQuery.GetProfileItem(ConfigTextHandler.Config.IndexId);
+                if (activeNode is { ConfigType: EConfigType.Tsubasa }
+                    && string.Equals(activeNode.Subid, item.Id, StringComparison.Ordinal)
+                    && YamabikoManager.Instance.NeedsReload(activeNode))
+                {
+                    await _updateFunc?.Invoke(false, $"{hashCode}[yamabiko] detected config change on {activeNode.Remarks}, hot-reloading...");
+                    var buildAll = await CoreConfigContextBuilder.BuildAll(ConfigTextHandler.Config, activeNode);
+                    if (buildAll.Success)
+                    {
+                        await CoreManager.Instance.LoadCore(buildAll.MainResult.Context, buildAll.PreSocksResult?.Context);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logging.SaveLog($"SubscriptionHandler hot-reload yamabiko: {ex}");
+            }
+        }
+
         // Update completion message
         await _updateFunc?.Invoke(false, ret > 0
             ? $"{hashCode}{ResUI.MsgUpdateSubscriptionEnd}"

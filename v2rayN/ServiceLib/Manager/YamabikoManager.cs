@@ -27,11 +27,32 @@ public sealed class YamabikoManager
     private readonly ConcurrentDictionary<string, int> _portMap = new();
     private Process? _process;
     private string? _activeIndexId;
+    private string? _activeConfigHash;
     private int _activePort;
     private int _activeCtrlPort;
 
     public int ActivePort => _activePort;
     public string? ActiveIndexId => _activeIndexId;
+
+    public bool NeedsReload(ProfileItem? node)
+    {
+        if (node == null || node.ConfigType != EConfigType.Tsubasa)
+        {
+            return false;
+        }
+        if (_process is not { HasExited: false })
+        {
+            return false;
+        }
+        var nextHash = ComputeConfigHash(node);
+        return !string.Equals(_activeConfigHash, nextHash, StringComparison.Ordinal);
+    }
+
+    private static string ComputeConfigHash(ProfileItem node)
+    {
+        var canonical = RenderClientToml(node, 0, 0);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
 
     public static string GetExecutablePath()
     {
@@ -101,6 +122,7 @@ public sealed class YamabikoManager
 
             _process = started.Process;
             _activeIndexId = node.IndexId;
+            _activeConfigHash = ComputeConfigHash(node);
             _activePort = socksPort;
             _activeCtrlPort = ctrlPort;
 
@@ -339,6 +361,7 @@ public sealed class YamabikoManager
             }
         }
         _activeIndexId = null;
+        _activeConfigHash = null;
         _activePort = 0;
         _activeCtrlPort = 0;
     }
