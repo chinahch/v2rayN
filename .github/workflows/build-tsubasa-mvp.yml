@@ -46,7 +46,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $zipPath = Join-Path $env:GITHUB_WORKSPACE 'dist/v2rayN-tsubasa-mvp-windows-64.zip'
           $coreZipUrl = 'https://github.com/2dust/v2rayN-core-bin/raw/refs/heads/master/v2rayN-windows-64.zip'
-          Invoke-WebRequest -Uri $coreZipUrl -OutFile $zipPath -UseBasicParsing
+          curl.exe -fSL --retry 5 --retry-delay 5 --retry-all-errors -o $zipPath $coreZipUrl
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download $coreZipUrl" }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $pkgDir = Join-Path $env:GITHUB_WORKSPACE 'dist/v2rayN-windows-64'
           $extractDir = Join-Path $env:GITHUB_WORKSPACE 'dist/core-tmp'
