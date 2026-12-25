@@ -65,6 +65,12 @@ jobs:
           } else {
             Copy-Item -Path (Join-Path $extractDir '*') -Destination $pkgDir -Recurse -Force
           }
+          # Slim package: drop debug symbols, unused Mihomo binaries, and Mihomo-only geo DBs (keep Xray, sing-box/TUN, and .NET runtime).
+          Get-ChildItem -Path $pkgDir -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+          foreach ($drop in @('bin/mihomo', 'bin/geoip.metadb', 'bin/Country.mmdb')) {
+            $dropPath = Join-Path $pkgDir $drop
+            if (Test-Path $dropPath) { Remove-Item -Recurse -Force $dropPath }
+          }
           Remove-Item -Force $zipPath
           [System.IO.Compression.ZipFile]::CreateFromDirectory($pkgDir, $zipPath, [System.IO.Compression.CompressionLevel]::Fastest, $true)
           $item = Get-Item $zipPath
