@@ -226,11 +226,11 @@ public sealed class YamabikoManager
             var ctrlPort = FindFreeTcpPort();
             var tomlPath = Utils.GetBinConfigPath($"yamabiko_test_{Guid.NewGuid():N}.toml");
 
-            // Store the allocated port immediately so speedtest config generation uses it even if handshake takes a moment
+            // Store the allocated port immediately so speedtest config generation uses it.
             _portMap[node.IndexId] = socksPort;
 
-            var started = await SpawnSidecarAsync(exeResult.ExePath, node, socksPort, ctrlPort, tomlPath, updateFunc, waitForSocksFirst: true);
-            if (started.Success && started.Process != null)
+            var started = await SpawnSidecarAsync(exeResult.ExePath, node, socksPort, ctrlPort, tomlPath, updateFunc, waitForSocksFirst: true, timeout: TimeSpan.FromMilliseconds(2500));
+            if (started.Success && started.Process != null && started.SocksReady)
             {
                 lock (lockObj)
                 {
@@ -239,8 +239,20 @@ public sealed class YamabikoManager
             }
             else
             {
+                try
+                {
+                    if (started.Process != null)
+                    {
+                        if (!started.Process.HasExited)
+                        {
+                            started.Process.Kill(entireProcessTree: true);
+                        }
+                        started.Process.Dispose();
+                    }
+                }
+                catch { /* ignore */ }
                 try { if (File.Exists(tomlPath)) File.Delete(tomlPath); } catch { /* ignore */ }
-                _ = updateFunc?.Invoke(false, $"[yamabiko-test] {node.Remarks}: {started.Message}");
+                _ = updateFunc?.Invoke(false, $"[yamabiko-test] {node.Remarks}: {(started.Success ? "handshake timeout" : started.Message)}");
             }
         });
 
@@ -261,14 +273,15 @@ public sealed class YamabikoManager
         }
     }
 
-    private async Task<(bool Success, Process? Process, string Message)> SpawnSidecarAsync(
+    private async Task<(bool Success, Process? Process, bool SocksReady, string Message)> SpawnSidecarAsync(
         string exePath,
         ProfileItem node,
         int socksPort,
         int ctrlPort,
         string tomlPath,
         Func<bool, string, Task>? updateFunc,
-        bool waitForSocksFirst)
+        bool waitForSocksFirst,
+        TimeSpan? timeout = null)
     {
         var tomlContent = RenderClientToml(node, socksPort, ctrlPort);
         var configDir = Path.GetDirectoryName(tomlPath);
@@ -316,7 +329,7 @@ public sealed class YamabikoManager
         if (!proc.Start())
         {
             proc.Dispose();
-            return (false, null, "Failed to start yamabiko process.");
+            return (false, null, false, "Failed to start yamabiko process.");
         }
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();
@@ -324,18 +337,19 @@ public sealed class YamabikoManager
         // yamabiko v310.34 binds control immediately (<1s), and only binds socks-listen after the
         // first successful server handshake. For active mode wait for ctrl (or socks); for speedtest
         // wait briefly for socks (falling back to ctrl if handshake takes longer).
-        var ready = waitForSocksFirst
-            ? await WaitForPortsAsync(socksPort, ctrlPort, proc, TimeSpan.FromSeconds(5), requireSocks: true)
-            : await WaitForPortsAsync(socksPort, ctrlPort, proc, TimeSpan.FromSeconds(5), requireSocks: false);
+        var waitTimeout = timeout ?? TimeSpan.FromSeconds(5);
+        var (ready, socksReady) = waitForSocksFirst
+            ? await WaitForPortsAsync(socksPort, ctrlPort, proc, waitTimeout, requireSocks: true)
+            : await WaitForPortsAsync(socksPort, ctrlPort, proc, waitTimeout, requireSocks: false);
 
         if (!ready && proc.HasExited)
         {
             var detail = recentErr.Count > 0 ? string.Join(" | ", recentErr) : "process exited";
             proc.Dispose();
-            return (false, null, $"yamabiko exited: {detail}");
+            return (false, null, false, $"yamabiko exited: {detail}");
         }
 
-        return (true, proc, "OK");
+        return (true, proc, socksReady, "OK");
     }
 
     private void StopProcessLocked()
@@ -636,7 +650,7 @@ public sealed class YamabikoManager
         }
     }
 
-    private static async Task<bool> WaitForPortsAsync(int socksPort, int ctrlPort, Process proc, TimeSpan timeout, bool requireSocks)
+    private static async Task<(bool Ready, bool SocksReady)> WaitForPortsAsync(int socksPort, int ctrlPort, Process proc, TimeSpan timeout, bool requireSocks)
     {
         var deadline = DateTime.UtcNow + timeout;
         var ctrlUp = false;
@@ -644,23 +658,23 @@ public sealed class YamabikoManager
         {
             if (proc.HasExited)
             {
-                return false;
+                return (false, false);
             }
             if (await TryConnectAsync(socksPort))
             {
-                return true;
+                return (true, true);
             }
             if (!ctrlUp && await TryConnectAsync(ctrlPort))
             {
                 ctrlUp = true;
                 if (!requireSocks)
                 {
-                    return true;
+                    return (true, false);
                 }
             }
-            await Task.Delay(120);
+            await Task.Delay(50);
         }
-        return ctrlUp;
+        return (ctrlUp, false);
     }
 
     private static async Task<bool> TryConnectAsync(int port)
@@ -668,7 +682,7 @@ public sealed class YamabikoManager
         try
         {
             using var tcp = new TcpClient();
-            using var cts = new CancellationTokenSource(200);
+            using var cts = new CancellationTokenSource(100);
             await tcp.ConnectAsync(IPAddress.Loopback, port, cts.Token);
             return true;
         }
