@@ -97,7 +97,8 @@ public class CoreManager
         await UpdateFunc(false, $"{node.GetSummary()}");
         await UpdateFunc(false, $"{Utils.GetRuntimeInfo()}");
         await UpdateFunc(false, string.Format(ResUI.StartService, DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss")));
-        await CoreStop();
+        // Keep the freshly started yamabiko sidecar alive for Tsubasa nodes (it was already restarted above).
+        await CoreStop(stopYamabiko: node.ConfigType != EConfigType.Tsubasa);
         await Task.Delay(100);
 
         if (Utils.IsWindows() && (mainContext?.IsTunEnabled == true || preContext?.IsTunEnabled == true))
@@ -216,7 +217,7 @@ public class CoreManager
         });
     }
 
-    public async Task CoreStop()
+    public async Task CoreStop(bool stopYamabiko = true)
     {
         try
         {
@@ -240,7 +241,10 @@ public class CoreManager
                 _processPreService = null;
             }
 
-            await YamabikoManager.Instance.StopAsync();
+            if (stopYamabiko)
+            {
+                await YamabikoManager.Instance.StopAsync();
+            }
         }
         catch (Exception ex)
         {
