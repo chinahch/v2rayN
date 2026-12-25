@@ -81,9 +81,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $zip = 'dist/v2rayN-tsubasa-mvp-windows-64.zip'
-          $exists = gh release view $TAG 2>$null
+          $tag = $env:TAG
+          $null = gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $TAG $zip --title "v2rayN Tsubasa MVP $TAG" --notes "Fork of 2dust/v2rayN with native tsubasa:// (look=quic/tls/obfs) import, ?format=tsubasa subscription support, automatic official yamabiko.exe sidecar download & management, and automatic direct/TUN bypass. Official yamabiko binary is downloaded on first use (PolyForm Noncommercial 1.0.0)."
+            gh release create $tag $zip --title "v2rayN Tsubasa MVP $tag" --notes "Fork of 2dust/v2rayN with native tsubasa:// (look=quic/tls/obfs) import, ?format=tsubasa subscription support, automatic official yamabiko.exe sidecar download & management, and automatic direct/TUN bypass. Official yamabiko binary is downloaded on first use (PolyForm Noncommercial 1.0.0)."
           } else {
-            gh release upload $TAG $zip --clobber
+            gh release upload $tag $zip --clobber
           }
