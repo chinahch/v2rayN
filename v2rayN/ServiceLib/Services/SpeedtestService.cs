@@ -365,13 +365,14 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
         var testable = new List<ServerTestItem>();
         foreach (var it in items)
         {
-            if (!it.AllowTest)
+            if (it.Profile == null || it.Port <= 0)
             {
                 await UpdateFunc(it.IndexId, ResUI.SpeedtestingSkip);
                 completedIds.TryAdd(it.IndexId, 0);
             }
             else
             {
+                it.AllowTest = true;
                 testable.Add(it);
             }
         }
