@@ -54,6 +54,88 @@ public sealed class YamabikoManager
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
+    public static string GetEndpointKey(ProfileItem node)
+    {
+        var extra = node.GetProtocolExtra();
+        var host = (node.Address ?? string.Empty).Trim().Trim('[', ']').ToLowerInvariant();
+        var transport = (extra.TsubasaTransport ?? node.Network ?? "udp").Trim().ToLowerInvariant();
+        if (transport == "auto")
+        {
+            transport = "faketcp-auto";
+        }
+        var look = (extra.TsubasaLook ?? node.StreamSecurity ?? string.Empty).Trim().ToLowerInvariant();
+        var sni = (extra.TsubasaLookName ?? node.Sni ?? string.Empty).Trim().ToLowerInvariant();
+        var key = string.Join('|',
+            host,
+            node.Port,
+            node.Password ?? string.Empty,
+            transport,
+            look,
+            sni,
+            extra.TsubasaPaths ?? 4,
+            extra.TsubasaHop ?? string.Empty,
+            extra.TsubasaFec ?? true,
+            extra.TsubasaFecTarget?.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty,
+            extra.TsubasaObfs ?? false,
+            extra.TsubasaObfsPrefix ?? string.Empty,
+            extra.TsubasaMaxRate ?? string.Empty,
+            extra.TsubasaWindow ?? string.Empty,
+            extra.TsubasaStreamsTcp ?? true);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+    }
+
+    public async Task<(bool Success, int SocksPort, TempSidecarHandle? Handle, string Message)> StartSingleForSpeedtestAsync(
+        ProfileItem node,
+        Func<bool, string, Task>? updateFunc = null,
+        TimeSpan? timeout = null)
+    {
+        var exeResult = await EnsureExecutableAsync(updateFunc);
+        if (!exeResult.Success)
+        {
+            return (false, 0, null, exeResult.Message);
+        }
+
+        if (_process is { HasExited: false } && _activePort > 0
+            && string.Equals(_activeConfigHash, ComputeConfigHash(node), StringComparison.Ordinal))
+        {
+            return (true, _activePort, null, "REUSED");
+        }
+
+        var socksPort = FindFreeTcpPort();
+        var ctrlPort = FindFreeTcpPort();
+        var tomlPath = Utils.GetBinConfigPath($"yamabiko_test_{Guid.NewGuid():N}.toml");
+        var started = await SpawnSidecarAsync(
+            exeResult.ExePath,
+            node,
+            socksPort,
+            ctrlPort,
+            tomlPath,
+            updateFunc,
+            waitForSocksFirst: true,
+            timeout: timeout ?? TimeSpan.FromMilliseconds(2500));
+
+        if (started.Success && started.Process != null && started.SocksReady)
+        {
+            return (true, socksPort, new TempSidecarHandle([(started.Process, tomlPath)]), "OK");
+        }
+
+        try
+        {
+            if (started.Process != null)
+            {
+                if (!started.Process.HasExited)
+                {
+                    started.Process.Kill(entireProcessTree: true);
+                }
+                started.Process.Dispose();
+            }
+        }
+        catch { /* ignore */ }
+        try { if (File.Exists(tomlPath)) File.Delete(tomlPath); } catch { /* ignore */ }
+
+        return (false, 0, null, started.Success ? "handshake timeout" : started.Message);
+    }
+
     public static string GetExecutablePath()
     {
         return Utils.GetBinPath(Utils.GetExeName("yamabiko"), "yamabiko");

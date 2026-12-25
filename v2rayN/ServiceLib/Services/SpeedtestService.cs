@@ -283,23 +283,41 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
     private async Task<bool> RunRealPingAsync(List<ServerTestItem> selecteds,
         ConcurrentDictionary<string, byte> completedIds, CancellationToken ct = default)
     {
+        var tsubasaItems = selecteds
+            .Where(it => it.ConfigType == EConfigType.Tsubasa && it.Profile != null)
+            .ToList();
+        var otherItems = selecteds
+            .Where(it => it.ConfigType != EConfigType.Tsubasa || it.Profile == null)
+            .ToList();
+
+        var tsubasaTask = tsubasaItems.Count > 0
+            ? RunTsubasaRealPingDirectAsync(tsubasaItems, completedIds, ct)
+            : Task.CompletedTask;
+
+        if (otherItems.Count == 0)
+        {
+            await tsubasaTask;
+            return true;
+        }
+
         ProcessService processService = null;
         try
         {
-            processService = await CoreManager.Instance.LoadCoreConfigSpeedtest(selecteds);
+            processService = await CoreManager.Instance.LoadCoreConfigSpeedtest(otherItems);
             if (processService is null)
             {
+                await tsubasaTask;
                 return false;
             }
             await Task.Delay(1000, ct);
 
             var parallelOptions = new ParallelOptions
             {
-                MaxDegreeOfParallelism = selecteds.Count,
+                MaxDegreeOfParallelism = otherItems.Count,
                 CancellationToken = ct,
             };
 
-            await Parallel.ForEachAsync(selecteds, parallelOptions, async (it, innerCt) =>
+            await Parallel.ForEachAsync(otherItems, parallelOptions, async (it, innerCt) =>
             {
                 if (!it.AllowTest)
                 {
@@ -337,7 +355,122 @@ public class SpeedtestService(Config config, Func<SpeedTestResult, Task> updateF
                 await processService?.StopAsync();
             }
         }
+        await tsubasaTask;
         return true;
+    }
+
+    private async Task RunTsubasaRealPingDirectAsync(List<ServerTestItem> items,
+        ConcurrentDictionary<string, byte> completedIds, CancellationToken ct = default)
+    {
+        var testable = new List<ServerTestItem>();
+        foreach (var it in items)
+        {
+            if (!it.AllowTest)
+            {
+                await UpdateFunc(it.IndexId, ResUI.SpeedtestingSkip);
+                completedIds.TryAdd(it.IndexId, 0);
+            }
+            else
+            {
+                testable.Add(it);
+            }
+        }
+        if (testable.Count == 0)
+        {
+            return;
+        }
+
+        // Deduplicate identical endpoints (info rows / alias_of nodes) so we only handshake once.
+        var groups = testable
+            .GroupBy(it => YamabikoManager.GetEndpointKey(it.Profile!))
+            .Select(g => g.ToList())
+            .ToList();
+
+        var parallelOptions = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Min(groups.Count, 6),
+            CancellationToken = ct,
+        };
+
+        await Parallel.ForEachAsync(groups, parallelOptions, async (group, innerCt) =>
+        {
+            var rep = group[0];
+            YamabikoManager.TempSidecarHandle? handle = null;
+            try
+            {
+                var started = await YamabikoManager.Instance.StartSingleForSpeedtestAsync(
+                    rep.Profile!,
+                    timeout: TimeSpan.FromMilliseconds(2500));
+                handle = started.Handle;
+
+                if (!started.Success || started.SocksPort <= 0)
+                {
+                    foreach (var it in group)
+                    {
+                        ProfileExManager.Instance.SetTestDelay(it.IndexId, -1);
+                        await UpdateFunc(it.IndexId, "-1");
+                        await UpdateIpInfoFunc(it.IndexId, ResUI.SpeedtestingSkip);
+                        completedIds.TryAdd(it.IndexId, 0);
+                    }
+                    return;
+                }
+
+                var responseTime = -1;
+                string? ipStr = null;
+                using var handler = HttpClientHelper.CreateProxySocketsHttpHandler(started.SocksPort, new());
+                handler.ConnectTimeout = Global.LocalFetch;
+                using var client = new HttpClient(handler, false);
+                responseTime = await ConnectionHandler.GetRealPingTime(client, innerCt);
+
+                foreach (var it in group)
+                {
+                    ProfileExManager.Instance.SetTestDelay(it.IndexId, responseTime);
+                    await UpdateFunc(it.IndexId, responseTime.ToString());
+                    completedIds.TryAdd(it.IndexId, 0);
+                }
+
+                if (!_config.UiItem.HideColumnIpInfo && responseTime > 0)
+                {
+                    using var downloadHandle = new DownloadService
+                    {
+                        Handler = handler,
+                        DisposeHandler = false,
+                    };
+                    var ipInfo = await ConnectionHandler.GetIPInfo(downloadHandle, innerCt);
+                    ipStr = ipInfo?.ToString() ?? Global.None;
+                    foreach (var it in group)
+                    {
+                        ProfileExManager.Instance.SetTestIpInfo(it.IndexId, ipStr);
+                        await UpdateIpInfoFunc(it.IndexId, ipStr);
+                    }
+                }
+                else
+                {
+                    foreach (var it in group)
+                    {
+                        await UpdateIpInfoFunc(it.IndexId, ResUI.SpeedtestingSkip);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Logging.SaveLog(_tag, ex);
+                foreach (var it in group)
+                {
+                    ProfileExManager.Instance.SetTestDelay(it.IndexId, -1);
+                    await UpdateFunc(it.IndexId, "-1");
+                    completedIds.TryAdd(it.IndexId, 0);
+                }
+            }
+            finally
+            {
+                handle?.Dispose();
+            }
+        });
     }
 
     private async Task RunUdpTestBatchAsync(List<ServerTestItem> lstSelected,
