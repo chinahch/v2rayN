@@ -71,6 +71,21 @@ jobs:
             $dropPath = Join-Path $pkgDir $drop
             if (Test-Path $dropPath) { Remove-Item -Recurse -Force $dropPath }
           }
+          # Bundle official WinDivert v2.2.2 (LGPL/GPL) so faketcp / faketcp-auto work out of the box on Windows.
+          $wdZip = Join-Path $env:GITHUB_WORKSPACE 'dist/WinDivert-2.2.2-A.zip'
+          $wdDir = Join-Path $env:GITHUB_WORKSPACE 'dist/windivert-tmp'
+          $wdUrl = 'https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip'
+          curl.exe -fSL --retry 5 --retry-delay 5 --retry-all-errors -o $wdZip $wdUrl
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download $wdUrl" }
+          if (Test-Path $wdDir) { Remove-Item -Recurse -Force $wdDir }
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($wdZip, $wdDir)
+          $ymbkDir = Join-Path $pkgDir 'bin/yamabiko'
+          New-Item -ItemType Directory -Force -Path $ymbkDir | Out-Null
+          $wdX64 = Join-Path $wdDir 'WinDivert-2.2.2-A/x64'
+          Copy-Item -Path (Join-Path $wdX64 'WinDivert.dll') -Destination (Join-Path $ymbkDir 'WinDivert.dll') -Force
+          Copy-Item -Path (Join-Path $wdX64 'WinDivert64.sys') -Destination (Join-Path $ymbkDir 'WinDivert64.sys') -Force
+          Remove-Item -Force $wdZip
+          Remove-Item -Recurse -Force $wdDir
           Remove-Item -Force $zipPath
           [System.IO.Compression.ZipFile]::CreateFromDirectory($pkgDir, $zipPath, [System.IO.Compression.CompressionLevel]::Fastest, $true)
           $item = Get-Item $zipPath
@@ -96,7 +111,7 @@ jobs:
           $tag = $env:TAG
           $null = gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $zip --title "v2rayN Tsubasa MVP $tag" --notes "Fork of 2dust/v2rayN with native tsubasa:// (look=quic/tls/obfs) import, ?format=tsubasa subscription support, automatic official yamabiko.exe sidecar download & management, and automatic direct/TUN bypass. Official yamabiko binary is downloaded on first use (PolyForm Noncommercial 1.0.0)."
+            gh release create $tag $zip --title "v2rayN Tsubasa MVP $tag" --notes "Fork of 2dust/v2rayN with native tsubasa:// (look=quic/tls/obfs) import, ?format=tsubasa subscription support, automatic official yamabiko.exe (v312.25) sidecar download & management, bundled WinDivert v2.2.2 (LGPL/GPL) in bin/yamabiko for faketcp/faketcp-auto, and automatic direct/TUN bypass. Official yamabiko binary is downloaded on first use (PolyForm Noncommercial 1.0.0)."
           } else {
             gh release upload $tag $zip --clobber
           }
