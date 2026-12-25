@@ -6,6 +6,12 @@
 		"network": "udp"
 	},
 	{
+		"remarks": "阻断WebRTC(STUN/TURN)",
+		"outboundTag": "block",
+		"port": "3478,3479,5349,5350,19302,19305",
+		"network": "udp"
+	},
+	{
 		"remarks": "绕过局域网IP",
 		"outboundTag": "direct",
 		"ip": [

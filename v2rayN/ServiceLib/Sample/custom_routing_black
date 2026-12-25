@@ -20,6 +20,12 @@
     "network": "udp"
   },
   {
+    "remarks": "阻断WebRTC(STUN/TURN)",
+    "outboundTag": "block",
+    "port": "3478,3479,5349,5350,19302,19305",
+    "network": "udp"
+  },
+  {
     "remarks": "代理Google",
     "outboundTag": "proxy",
     "domain": [
