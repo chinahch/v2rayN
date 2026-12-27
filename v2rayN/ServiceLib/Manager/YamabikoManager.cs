@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace ServiceLib.Manager;
@@ -15,8 +16,9 @@ namespace ServiceLib.Manager;
 /// </summary>
 public sealed class YamabikoManager
 {
-    public const string DefaultYamabikoVersion = "v312.25";
-    public const string DefaultWindowsAmd64ZipUrl = "https://github.com/AFK-in-RL/yamabiko/releases/download/v312.25/yamabiko-312.25-windows-amd64.zip";
+    public const string DefaultYamabikoVersion = "v313.05";
+    public const string DefaultWindowsAmd64ZipUrl = "https://github.com/AFK-in-RL/yamabiko/releases/download/v313.05/yamabiko-313.05-windows-amd64.zip";
+    public const string DefaultWindowsAmd64ZipSha256 = "40d27cf98d5baf680eb81735b40d8cae4d42b304e87bcc8661b546dd13f306f3";
 
     private static readonly Lazy<YamabikoManager> _instance = new(() => new());
     public static YamabikoManager Instance => _instance.Value;
@@ -25,6 +27,7 @@ public sealed class YamabikoManager
     private readonly SemaphoreSlim _lock = new(1, 1);
     private readonly SemaphoreSlim _downloadLock = new(1, 1);
     private readonly ConcurrentDictionary<string, int> _portMap = new();
+    private bool _versionChecked;
     private Process? _process;
     private string? _activeIndexId;
     private string? _activeConfigHash;
@@ -486,7 +489,7 @@ public sealed class YamabikoManager
             transport = "udp";
         }
 
-        // yamabiko 312.25 supports paths > 1 on udp, faketcp, and faketcp-auto.
+        // yamabiko 313.05 supports paths > 1 on udp, faketcp, and faketcp-auto.
         var paths = extra.TsubasaPaths is >= 1 ? Math.Clamp(extra.TsubasaPaths.Value, 1, 16) : 4;
 
         var look = (extra.TsubasaLook ?? node.StreamSecurity ?? string.Empty).Trim().ToLowerInvariant();
@@ -503,7 +506,8 @@ public sealed class YamabikoManager
 
         var fecEnabled = extra.TsubasaFec ?? true;
         var obfsEnabled = look is not ("quic" or "tls") && (extra.TsubasaObfs ?? false);
-        var obfsPrefix = (extra.TsubasaObfsPrefix ?? "tls").Trim();
+        // yamabiko 313.05: omit prefix = "tls" under [obfs] so UDP packets do not share a 17 03 03 fingerprint.
+        var obfsPrefix = (extra.TsubasaObfsPrefix ?? string.Empty).Trim();
         var streamsTcp = extra.TsubasaStreamsTcp ?? true;
 
         var lines = new List<string>
@@ -560,7 +564,7 @@ public sealed class YamabikoManager
         lines.Add(string.Empty);
         lines.Add("[obfs]");
         lines.Add($"enabled = {(obfsEnabled ? "true" : "false")}");
-        if (obfsEnabled && obfsPrefix.IsNotEmpty())
+        if (obfsEnabled && obfsPrefix.IsNotEmpty() && !string.Equals(obfsPrefix, "tls", StringComparison.OrdinalIgnoreCase))
         {
             lines.Add($"prefix = \"{EscapeToml(obfsPrefix)}\"");
         }
@@ -612,7 +616,7 @@ public sealed class YamabikoManager
     private async Task<(bool Success, string ExePath, string Message)> EnsureExecutableAsync(Func<bool, string, Task>? updateFunc)
     {
         var exePath = GetExecutablePath();
-        if (File.Exists(exePath))
+        if (File.Exists(exePath) && _versionChecked)
         {
             return (true, exePath, "OK");
         }
@@ -620,16 +624,80 @@ public sealed class YamabikoManager
         await _downloadLock.WaitAsync();
         try
         {
-            if (File.Exists(exePath))
+            if (File.Exists(exePath) && _versionChecked)
             {
                 return (true, exePath, "OK");
             }
+
+            if (File.Exists(exePath))
+            {
+                var currentVer = await ReadInstalledVersionAsync(exePath);
+                var expectedVer = DefaultYamabikoVersion.TrimStart('v');
+                if (string.Equals(currentVer, expectedVer, StringComparison.OrdinalIgnoreCase))
+                {
+                    _versionChecked = true;
+                    return (true, exePath, "OK");
+                }
+                if (_process is { HasExited: false })
+                {
+                    _versionChecked = true;
+                    return (true, exePath, "OK");
+                }
+                _ = updateFunc?.Invoke(false, $"[yamabiko] upgrading {currentVer ?? "unknown"} -> {DefaultYamabikoVersion}...");
+                var upg = await DownloadYamabikoAsync(exePath, updateFunc);
+                _versionChecked = true;
+                if (!upg.Success)
+                {
+                    Logging.SaveLog($"{_tag}: upgrade to {DefaultYamabikoVersion} failed, keeping existing binary: {upg.Message}");
+                }
+                return (true, exePath, "OK");
+            }
+
             var res = await DownloadYamabikoAsync(exePath, updateFunc);
+            if (res.Success)
+            {
+                _versionChecked = true;
+            }
             return (res.Success, exePath, res.Message);
         }
         finally
         {
             _downloadLock.Release();
+        }
+    }
+
+    private static async Task<string?> ReadInstalledVersionAsync(string exePath)
+    {
+        try
+        {
+            using var proc = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = exePath,
+                    Arguments = "-version",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                },
+            };
+            if (!proc.Start())
+            {
+                return null;
+            }
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var stdout = await proc.StandardOutput.ReadToEndAsync(cts.Token);
+            await proc.WaitForExitAsync(cts.Token);
+            // Example: "yamabiko 313.05 (wire protocol 2; go1.27.5 windows/amd64; fec gfni)"
+            var parts = stdout.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length >= 2 && string.Equals(parts[0], "yamabiko", StringComparison.OrdinalIgnoreCase)
+                ? parts[1].TrimStart('v')
+                : null;
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -690,6 +758,16 @@ public sealed class YamabikoManager
             if (!downloaded)
             {
                 return (false, $"Failed to auto-download yamabiko ({DefaultYamabikoVersion}): {lastError?.Message}. You can manually place yamabiko.exe at {targetExePath}.");
+            }
+
+            if (DefaultWindowsAmd64ZipSha256.IsNotEmpty())
+            {
+                await using var checkStream = File.OpenRead(tmpZip);
+                var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(checkStream)).ToLowerInvariant();
+                if (!string.Equals(actualHash, DefaultWindowsAmd64ZipSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (false, $"Downloaded yamabiko ({DefaultYamabikoVersion}) SHA-256 mismatch (got {actualHash}).");
+                }
             }
 
             using (var archive = ZipFile.OpenRead(tmpZip))
