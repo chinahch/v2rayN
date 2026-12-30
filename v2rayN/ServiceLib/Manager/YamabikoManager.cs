@@ -16,9 +16,9 @@ namespace ServiceLib.Manager;
 /// </summary>
 public sealed class YamabikoManager
 {
-    public const string DefaultYamabikoVersion = "v313.05";
-    public const string DefaultWindowsAmd64ZipUrl = "https://github.com/AFK-in-RL/yamabiko/releases/download/v313.05/yamabiko-313.05-windows-amd64.zip";
-    public const string DefaultWindowsAmd64ZipSha256 = "40d27cf98d5baf680eb81735b40d8cae4d42b304e87bcc8661b546dd13f306f3";
+    public const string DefaultYamabikoVersion = "v313.71";
+    public const string DefaultWindowsAmd64ZipUrl = "https://github.com/AFK-in-RL/yamabiko/releases/download/v313.71/yamabiko-313.71-windows-amd64.zip";
+    public const string DefaultWindowsAmd64ZipSha256 = "54285a1c118ee951324ae11985c6669513e28f9c4c8cab111677dd50c6f68ab7";
 
     private static readonly Lazy<YamabikoManager> _instance = new(() => new());
     public static YamabikoManager Instance => _instance.Value;
@@ -633,7 +633,7 @@ public sealed class YamabikoManager
             {
                 var currentVer = await ReadInstalledVersionAsync(exePath);
                 var expectedVer = DefaultYamabikoVersion.TrimStart('v');
-                if (string.Equals(currentVer, expectedVer, StringComparison.OrdinalIgnoreCase))
+                if (IsVersionAtLeast(currentVer, expectedVer))
                 {
                     _versionChecked = true;
                     return (true, exePath, "OK");
@@ -664,6 +664,21 @@ public sealed class YamabikoManager
         {
             _downloadLock.Release();
         }
+    }
+
+    private static bool IsVersionAtLeast(string? current, string expected)
+    {
+        if (string.IsNullOrWhiteSpace(current))
+        {
+            return false;
+        }
+        var curTrim = current.Trim().TrimStart('v');
+        var expTrim = expected.Trim().TrimStart('v');
+        if (Version.TryParse(curTrim, out var curV) && Version.TryParse(expTrim, out var expV))
+        {
+            return curV >= expV;
+        }
+        return string.Equals(curTrim, expTrim, StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<string?> ReadInstalledVersionAsync(string exePath)

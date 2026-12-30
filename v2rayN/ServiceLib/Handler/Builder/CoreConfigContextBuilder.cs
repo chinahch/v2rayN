@@ -151,6 +151,13 @@ public class CoreConfigContextBuilder
                     }
                 }
                 appConfig.TunModeItem.RouteExcludeAddress = routeExcludeAddressList;
+                var hasIPv6TsubasaBypass = tsubasaBypassCidrs.Any(c => c.Contains(':'));
+                if (hasIPv6TsubasaBypass && appConfig.TunModeItem.EnableIPv6Address != true && appConfig.TunModeItem.StrictRoute)
+                {
+                    // Prevent sing-box on Windows from blocking outbound IPv6 traffic to IPv6 Tsubasa servers
+                    // when the TUN interface only has an IPv4 address configured.
+                    appConfig.TunModeItem.StrictRoute = false;
+                }
                 context = context with { AppConfig = appConfig };
             }
         }
